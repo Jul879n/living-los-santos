@@ -1,0 +1,13 @@
+{
+  "_nota": "Rutas verificadas en GTA V Legacy 1.0.3717.0 (es-cl2/PASOS.md y extracción real). sha256_orig = global.gxt2 es-MX original de 3717; sha256_final = el es-CL probado en el juego (fix44/fix59).",
+  "textos": [
+    {"rpf": "x64b.rpf", "interna": "data/lang/mexican_rel.rpf/global.gxt2", "parche": "x64b.tsv",
+     "sha256_orig": "46f925e5023eb399c0adbab4d0897732def5fd60f5f4ee7cac5ecaf2033f6c19", "sha256_final": "da634f562d3d62e849423733b54fce81e4dfa8d3c5a3491c2f5c1c0bd5aa0959"},
+    {"rpf": "update/update2.rpf", "interna": "x64/data/lang/mexican_rel.rpf/global.gxt2", "parche": "update2.tsv",
+     "sha256_orig": "2b2881c7583d36e0ba796f55979630f16a4ee2f76b90cc815e4b3e802b1f18b3", "sha256_final": "02dc7be59c631a1f556cad0862decc72e9acc779c528f10b95dc5705dcfb6e08"},
+    {"rpf": "update/update.rpf", "interna": "x64/patch/data/lang/mexican_rel.rpf/global.gxt2", "parche": "update.tsv",
+     "sha256_orig": "90b284a7a78aa3c42ffea2059ba440599e76a1b8ec880d84e857188ebbcae73b", "sha256_final": "7c7bbb91b6fd84cdcba69ea69a24f186273b285d3f6ad61ff72f52d0495ad724"}
+  ],
+  "euphoria": {"rpf": "update/update.rpf", "interna": "x64/data/tune/physicstasks.ymt",
+               "sha256": "4bbf332cffc8003016eac66324ae09ee861e3d76f8cfc1089661603be0edf98e"}
+}

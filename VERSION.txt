@@ -1,0 +1,4 @@
+fix: fix62
+fecha: 20261206
+ViMods.cs sha256: 2ac39c397e4acf75445ce2b1351b0cbcec351a64430540856cb4f7660b3d4819
+con_terceros: 0
