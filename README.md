@@ -1,11 +1,28 @@
 # Living Los Santos (LLS)
 
-*Borrador para revisión. No publicado.* — [English below](#english)
+[English below](#english)
 
 Mod de un solo script para **GTA V Legacy 1.0.3717.0** que hace que Los Santos se sienta viva: peatones con memoria y
 prejuicios, policía que solo llega si alguien ve el delito, delitos nuevos para el jugador, daño visible y textos del juego
 corregidos al español de Chile. Todo corre en un solo `ViMods.cs` (Script Hook V .NET 3.7, sin hilo propio) pensado para
 rendir como el juego original (meta: ≥ 30 fps sostenidos, sin tirones).
+
+## Capturas
+
+Capturas reales del juego a 3072×1920 (Michael, fix64).
+
+| | |
+|---|---|
+| ![HUD: estrellas, perfil, lo que sabe la policía, dinero y arma](capturas/01-hud-esquina.webp) | ![Expediente del jugador con acciones abajo](capturas/02-expediente.webp) |
+| HUD: estrellas, perfil criminal, lo que sabe la policía, dinero y munición | Expediente: perfil, recompensa y estadísticas |
+| ![Guía en el juego](capturas/04-guia-inicio.webp) | ![Guía: bancos y joyería](capturas/03-guia.webp) |
+| Guía en el juego (cámara lenta mientras la lees) | Cada tema con sus controles de mando y teclado |
+| ![Asalto a un Fleeca con panel y acciones](capturas/05-golpe-banco.webp) | ![Aviso de cambio de perfil criminal](capturas/08-perfil-aviso.webp) |
+| Golpe a un Fleeca: panel de alarma y acciones | Aviso de cambio de perfil criminal |
+| ![Zona vigilada en el mapa](capturas/09-zona-vigilada.webp) | ![Calle de Los Santos](capturas/06-ciudad.webp) |
+| Zona vigilada tras perder la búsqueda | La ciudad, de día |
+
+![Píldoras de acción a 1:1](capturas/07-pildoras-1a1.webp)
 
 ## Qué hace
 
@@ -45,7 +62,7 @@ El código y el arte propios de Living Los Santos (`ViMods.cs`, `ViIA.ini`, `ViD
 
 ## English
 
-*Draft for review. Not published.*
+Screenshots: see [Capturas](#capturas) above (in-game, 3072×1920).
 
 A single-script mod for **GTA V Legacy 1.0.3717.0** that makes Los Santos feel alive: pedestrians with memory and
 prejudice, police that only come when someone witnesses the crime, new player crimes, visible injuries, and the game's

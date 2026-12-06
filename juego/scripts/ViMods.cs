@@ -1,3 +1,4 @@
+// fix63 (2026-12-06): fix62 + UI nítida: píldoras con extremos de textura antialias (Hud\UI\pildora_*.png), todo lo propio alineado a píxeles reales, emblemas de perfil a 256 px. Ver fix63/CAMBIOS.md.
 // fix60 (2026-12-06): fix59 + guía de Living Los Santos (ViGuiaM, Y en el expediente). Ver fix60/CAMBIOS.md.
 // fix56 (2026-12-06): fix55 + estrellas propias en fila fija (las nativas ocultas), estados de GTA 6, perfil criminal con puntaje y efecto, píldora al 88 %, sin placa «Delito denunciado». Ver fix56/CAMBIOS.md.
 // fix55 (2026-12-06): fix54 + HUD de policía y avisos de acción con el arte del HUD GTA 6 (scripts\Hud), zona de búsqueda, calor y perfil criminal. Ver fix55/CAMBIOS.md.
@@ -223,7 +224,7 @@ public class ViMods : Script
         {
             ViModule m = mods[i];
             if (m.Off) continue;
-            if (ViGuiaM.Abierta && !(m is ViGuiaM || m is ViPruebasM || m is ViPerfProbeM)) continue;   // fix60: con la guía abierta (juego en pausa) el resto no corre ni dibuja encima
+            if (ViGuiaM.Abierta && !(m is ViGuiaM || m is ViPruebasM || m is ViPerfProbeM)) continue;   // fix60: con la guía abierta (fix61: juego en cámara lenta) el resto no corre ni dibuja encima
             if (m.IntervalMs > 0)
             {
                 if (now - m.NextAt < 0) continue;
@@ -5899,6 +5900,7 @@ public class ViIaCalmM : ViModule
 // Órdenes (todas devuelven lo que verificaron, no «hecho»):
 //   auto [modelo]   apie   busqueda N   limpiar   policia   teleport x y z   arma nombre|todas [munición]
 //   ped [muerto|natural] [modelo] [metros]   mirar   evento TIPO|lista   estado   hora H[:M]   clima X   invencible 1|0   liberar   ayuda
+//   fix64: colgar [s]   telbloqueo 1|0   encuadrar [metros] [s]   empujar [fuerza] [grados]   («estado» agrega asalto_etapa=, asalto_visto=, hud_libre=, perfil_aviso=)
 // Sin Script.Wait/Yield (los modelos se piden y se esperan por cuadros), sin Abort(), cada orden dentro de try/catch
 // (un error solo se anota; el módulo no se desactiva). Natives por el enum Hash de SHVDN3 (comprobado al compilar;
 // nombres y valores en pruebas-auto/hashes-shvdn3.tsv, ver LEEME.md §Verificación).
@@ -5923,6 +5925,9 @@ public class ViPruebasM : ViModule
     // nopolicia: la policía ignora al jugador y no despacha; se reaplica en cada Tick de 500 ms
     bool noPol; int hbAt, hbN;
     static MethodInfo dirStart;
+    // fix64 (vitrina2): telbloqueo = cuelga el teléfono cada vez que aparece (llamadas de historia como «¿Ayudar a Amanda?»); se reaplica cada 500 ms y se apaga
+    // al borrar ViPruebas.on. asaltoVisto = «estado» vio la etapa 2 del asalto (víctima rendida, aviso «Asaltar») desde el último «limpiar».
+    bool telBlq, telArriba, asaltoVisto; int telBlqN, colInjAt, colOkAt; float empG;
 
     public override void Init()
     {
@@ -5953,13 +5958,14 @@ public class ViPruebasM : ViModule
             {
                 on = false; busy = false; IntervalMs = 500;
                 if (noPol) { noPol = false; ApplyPolice(false); }       // no dejar la policía pasiva al terminar la corrida
+                telBlq = false;                                         // fix64: el teléfono vuelve a funcionar al terminar la corrida
                 try { File.Delete(Path.Combine(BaseDirectory, "ViPruebas.hb")); } catch { }
                 Log("INFO ViPruebas apagado (no existe ViPruebas.on)"); return;
             }
         }
         try
         {
-            if (now - hbAt >= 0) { hbAt = now + 500; Heartbeat(); if (noPol) ApplyPolice(true); }
+            if (now - hbAt >= 0) { hbAt = now + 500; Heartbeat(); if (noPol) ApplyPolice(true); if (telBlq) TelBloqueo(); }
             if (busy) { RunJob(now); return; }
             string line = PopLine(now);
             if (line != null) Dispatch(line, now);
@@ -6064,9 +6070,12 @@ public class ViPruebasM : ViModule
         switch (cmd)
         {
             case "auto": case "apie": case "busqueda": case "limpiar": case "policia": case "teleport": case "arma": case "ped": case "mirar": case "evento": case "ritmo":
+            case "colgar": case "encuadrar": case "empujar":   // fix64: plazo propio fijado en el paso 0 (<= 18 s: correr.sh espera 20 s por orden)
+                if (cmd == "limpiar") asaltoVisto = false;
                 Begin(now, cmd == "apie" ? 12000 : cmd == "auto" ? 14000 : cmd == "teleport" ? 8000 : cmd == "ritmo" ? 15000 : 10000);   // fix57: auto 14 s (entra caminando con animación)
                 RunJob(now);
                 break;
+            case "telbloqueo": { telBlq = a.Length < 2 || a[1] != "0"; telArriba = false; Done(true, "telbloqueo=" + telBlq + " teléfono_arriba=" + PhoneUp() + " colgadas=" + telBlqN + " (cada 500 ms, si el teléfono está arriba: INPUT_CELLPHONE_CANCEL; no hay nativo que bloquee las llamadas de historia: se rechazan al sonar)"); break; }   // fix64
             case "estado": Estado(); break;
             case "iadiag": ViIaCfg.Diag = a.Length < 2 || a[1] != "0"; Done(true, "ViIA Diagnostico=" + ViIaCfg.Diag + " (líneas «ViIA: evento», «pasada evento» y «social» en ViMods.log; no toca ViIA.ini)"); break;
             case "hora": Hora(); break;
@@ -6080,7 +6089,7 @@ public class ViPruebasM : ViModule
             case "dinero": { float dv = 0f; if (a.Length > 1) Num(a[1], out dv); Game.Player.Money = Math.Max(0, Game.Player.Money + (int)dv); Done(true, "dinero=" + Game.Player.Money + " (cambio " + (int)dv + "; muestra el dinero del HUD nativo)"); break; }   // fix55: captura con dinero cambiando
             case "nopolicia": NoPolicia(); break;
             case "telefono": { bool ph = ThreadOn("cellphone_flashhand"); Done(true, "telefono=" + ph + " interaccion=" + ThreadOn("pi_menu")); break; }
-            case "ayuda": Done(true, "olvidar | calorfin | recompensa N | auto [modelo] | apie | busqueda N | limpiar | policia [cerca] | teleport x y z | arma nombre|todas [municion] | ped [muerto|natural] [modelo] [metros] | mirar | evento TIPO|lista | estado | hora H[:M] | clima X | invencible 1|0 | liberar | nopolicia 1|0 | ritmo [ms] | telefono"); break;
+            case "ayuda": Done(true, "olvidar | calorfin | recompensa N | auto [modelo] | apie | busqueda N | limpiar | policia [cerca] | teleport x y z | arma nombre|todas [municion] | ped [muerto|natural] [modelo] [metros] | mirar | evento TIPO|lista | estado | hora H[:M] | clima X | invencible 1|0 | liberar | nopolicia 1|0 | ritmo [ms] | telefono | colgar [s] | telbloqueo 1|0 | encuadrar [metros] [s] | empujar [fuerza] [grados]"); break;
             default: Done(false, "orden desconocida «" + a[0] + "» (orden «ayuda»)"); break;
         }
     }
@@ -6107,6 +6116,9 @@ public class ViPruebasM : ViModule
                 case "mirar": JobMirar(now); break;
                 case "evento": JobEvento(now); break;
                 case "ritmo": JobRitmo(now); break;
+                case "colgar": JobColgar(now); break;         // fix64
+                case "encuadrar": JobEncuadrar(now); break;   // fix64
+                case "empujar": JobEmpujar(now); break;       // fix64
             }
         }
         catch (Exception ex) { Done(false, "excepción " + ex.GetType().Name + ": " + ex.Message); }
@@ -6693,6 +6705,161 @@ public class ViPruebasM : ViModule
         }
     }
 
+    // ---------------------------------------------------------------- fix64: teléfono (colgar / telbloqueo)
+    // Teléfono arriba = tarea de teléfono del jugador (IS_PED_RUNNING_MOBILE_PHONE_TASK, la que usa ViHudArte.Libre para ocultar el HUD propio), hilo
+    // cellphone_flashhand (el «telefono=» del latido) o llamada en curso (IS_MOBILE_PHONE_CALL_ONGOING). Colgar = INPUT_CELLPHONE_CANCEL (GTA.Control.PhoneCancel,
+    // la B del mando: la misma que rechaza «¿Ayudar a Amanda?») para el cuadro siguiente con SET_CONTROL_VALUE_NEXT_FRAME en los grupos 0 (jugador) y 2 (frontend);
+    // a lo más una vez cada 200 ms, así cada inyección es una pulsación nueva. No hay nativo para bloquear las llamadas de historia (las maneja el guion del
+    // teléfono): telbloqueo las rechaza cuando suenan. Sin verificar en el juego que los guiones del teléfono lean el valor inyectado: «colgar» lo comprueba y
+    // responde FALLA si el teléfono sigue arriba.
+    static bool PhoneUp()
+    {
+        Ped p = Pl;
+        return (p != null && p.Exists() && Function.Call<bool>(Hash.IS_PED_RUNNING_MOBILE_PHONE_TASK, p)) || ThreadOn("cellphone_flashhand") || Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING);
+    }
+    static string PhoneDiag()
+    {
+        Ped p = Pl;
+        return "tarea_teléfono=" + (p != null && p.Exists() && Function.Call<bool>(Hash.IS_PED_RUNNING_MOBILE_PHONE_TASK, p)) + " hilo_cellphone_flashhand=" + ThreadOn("cellphone_flashhand")
+            + " llamada=" + Function.Call<bool>(Hash.IS_MOBILE_PHONE_CALL_ONGOING);
+    }
+    static void PhoneCancel()
+    {
+        Function.Call<bool>(Hash.SET_CONTROL_VALUE_NEXT_FRAME, 0, (int)GTA.Control.PhoneCancel, 1f);
+        Function.Call<bool>(Hash.SET_CONTROL_VALUE_NEXT_FRAME, 2, (int)GTA.Control.PhoneCancel, 1f);
+    }
+    void TelBloqueo()
+    {
+        bool up = PhoneUp();
+        if (up && !telArriba) { telBlqN++; Log("INFO telbloqueo: teléfono arriba (" + PhoneDiag() + "): se cuelga"); }
+        telArriba = up;
+        if (up) PhoneCancel();
+    }
+    // colgar [s]: cuelga/guarda el teléfono y espera que quede abajo 1 s seguido (máx. s segundos, 5 por defecto, 1..15).
+    void JobColgar(int now)
+    {
+        switch (step)
+        {
+            case 0:
+                float sec = 5f; if (a.Length > 1) Num(a[1], out sec); if (sec < 1f) sec = 1f; if (sec > 15f) sec = 15f;
+                deadline = now + (int)(sec * 1000f) + 500; tmpInt = 0; colInjAt = now - 1000; colOkAt = 0; tmpS = null;
+                step = 1; goto case 1;
+            case 1:
+                if (PhoneUp())
+                {
+                    colOkAt = 0; tmpS = PhoneDiag() + " cancelaciones=" + tmpInt;
+                    if (now - colInjAt >= 200) { PhoneCancel(); colInjAt = now; tmpInt++; }
+                    return;
+                }
+                if (colOkAt == 0) colOkAt = now;
+                if (now - colOkAt >= 1000) Done(true, "telefono=False estable 1 s (" + PhoneDiag() + ") cancelaciones=" + tmpInt + (tmpInt == 0 ? " (no estaba arriba)" : ""));
+                return;
+        }
+    }
+    // ---------------------------------------------------------------- fix64: encuadrar [metros] [s]
+    // Espera un policía (a pie o en su vehículo; Cop/Swat o en vehículo policial, como CopsNear) a <= metros (30) y gira jugador y cámara hacia él (como «mirar»)
+    // cada 250 ms; OK cuando está en pantalla (IS_ENTITY_ON_SCREEN) y con línea de vista desde el jugador (HAS_ENTITY_CLEAR_LOS_TO_ENTITY, 17) en 2 lecturas seguidas.
+    void JobEncuadrar(int now)
+    {
+        Ped p = Pl;
+        switch (step)
+        {
+            case 0:
+                float m = 30f, sec = 15f;
+                if (a.Length > 1) Num(a[1], out m); if (a.Length > 2) Num(a[2], out sec);
+                if (m < 5f) m = 5f; if (sec < 1f) sec = 1f; if (sec > 18f) sec = 18f;
+                tmpF = m; deadline = now + (int)(sec * 1000f); tmpInt = 0; tmpS = "sin policía a <= " + N(m) + " m";
+                step = 1; stepAt = now - 1000; goto case 1;
+            case 1:
+                if (now - stepAt < 250) return;
+                stepAt = now;
+                Ped cop = null; float bd = 1e9f;
+                foreach (Ped o in World.GetNearbyPeds(p, tmpF))
+                {
+                    if (o == null || !o.Exists() || o.IsDead || o == p) continue;
+                    if (o.PedType != PedType.Cop && o.PedType != PedType.Swat && !Function.Call<bool>(Hash.IS_PED_IN_ANY_POLICE_VEHICLE, o.Handle)) continue;
+                    float d = (o.Position - p.Position).Length();
+                    if (d < bd) { bd = d; cop = o; }
+                }
+                if (cop == null) { tmpInt = 0; tmpS = "sin policía a <= " + N(tmpF) + " m"; return; }
+                Entity e = cop.IsInVehicle() ? (Entity)cop.CurrentVehicle : cop;
+                if (!p.IsInVehicle()) p.Heading = AngleTo(p.Position, e.Position);
+                Function.Call(Hash.SET_GAMEPLAY_CAM_RELATIVE_HEADING, 0f);
+                Function.Call(Hash.SET_GAMEPLAY_CAM_RELATIVE_PITCH, 0f, 1f);
+                bool on = e.IsOnScreen, los = Function.Call<bool>(Hash.HAS_ENTITY_CLEAR_LOS_TO_ENTITY, p.Handle, e.Handle, 17);
+                tmpS = "policía más cercano a " + N(bd) + " m en_pantalla=" + on + " línea_de_vista=" + los;
+                if (!(on && los)) { tmpInt = 0; return; }
+                if (++tmpInt < 2) return;
+                Done(true, "policía handle=" + cop.Handle + (cop.IsInVehicle() ? " en " + cop.CurrentVehicle.DisplayName : " a pie") + " a " + N(bd) + " m en_pantalla=True línea_de_vista=True (jugador y cámara hacia él) búsqueda=" + Game.Player.Wanted.WantedLevel);
+                return;
+        }
+    }
+    // ---------------------------------------------------------------- fix64: empujar [fuerza] [grados]
+    // Peatón objetivo: el último de «ped» (vivo, <= 25 m) o el peatón vivo no policía más cercano. Gira jugador y cámara para que quede «grados» (18) fuera del
+    // centro (el cuerpo del jugador no lo tapa), y a los 500 ms: Ped.Ragdoll(4000, RagdollType.Balance) (SET_PED_TO_RAGDOLL con comportamiento Euphoria de equilibrio)
+    // + Entity.ApplyForce con impulso externo (ForceType.ExternalImpulse) de «fuerza» (12) hacia afuera del centro y adelante, aplicado 0,4 m sobre la raíz.
+    // OK si IS_PED_RAGDOLL al cuadro siguiente. Solo para capturas: no toca IA ni estado de otros módulos.
+    void JobEmpujar(int now)
+    {
+        Ped p = Pl;
+        switch (step)
+        {
+            case 0:
+                float f = 12f, g = 18f;
+                if (a.Length > 1) Num(a[1], out f); if (a.Length > 2) Num(a[2], out g);
+                if (f < 1f) f = 1f; if (f > 60f) f = 60f; if (g < -40f) g = -40f; if (g > 40f) g = 40f;
+                tmpF = f; empG = g; deadline = now + 5000;
+                Ped t = lastPed != null && lastPed.Exists() && !lastPed.IsDead && (lastPed.Position - p.Position).Length() <= 25f ? lastPed : null;
+                if (t == null)
+                {
+                    float bd = 1e9f;
+                    foreach (Ped o in World.GetNearbyPeds(p, 25f))
+                    {
+                        if (o == null || !o.Exists() || o.IsDead || o == p || o.IsInVehicle() || o.PedType == PedType.Cop || o.PedType == PedType.Swat) continue;
+                        float d = (o.Position - p.Position).Length();
+                        if (d < bd) { bd = d; t = o; }
+                    }
+                }
+                if (t == null) { Done(false, "no hay peatones vivos a pie a <= 25 m"); return; }
+                tmpPed = t;
+                if (!p.IsInVehicle()) p.Heading = AngleTo(p.Position, t.Position) + g;
+                Function.Call(Hash.SET_GAMEPLAY_CAM_RELATIVE_HEADING, 0f);
+                Function.Call(Hash.SET_GAMEPLAY_CAM_RELATIVE_PITCH, 0f, 1f);
+                step = 1; stepAt = now; return;
+            case 1:
+                if (now - stepAt < 500) return;
+                if (!tmpPed.Exists() || tmpPed.IsDead) { Done(false, "el peatón ya no existe o murió"); return; }
+                Vector3 c = CamFlat(), v = tmpPed.Position - p.Position; v.Z = 0f;
+                Vector3 side = v - c * Vector3.Dot(v, c);
+                if (side.Length() < 0.1f) side = new Vector3(-c.Y, c.X, 0f);
+                side.Normalize();
+                Vector3 dir = side + c * 0.4f; dir.Normalize(); dir.Z = 0.15f;
+                tmpPed.Ragdoll(4000, RagdollType.Balance);
+                tmpPed.ApplyForce(dir * tmpF, new Vector3(0f, 0f, 0.4f), ForceType.ExternalImpulse);
+                step = 2; stepAt = now; return;
+            case 2:
+                if (now - stepAt < 100) return;
+                Vector3 to = tmpPed.Position - p.Position, tc = tmpPed.Position - GameplayCamera.Position;
+                Done(tmpPed.IsRagdoll, "peatón handle=" + tmpPed.Handle + " ragdoll=" + tmpPed.IsRagdoll + " distancia=" + N(to.Length()) + " m ángulo_con_la_cámara=" + N(AngDiff(CamFlat(), new Vector3(tc.X, tc.Y, 0f)))
+                    + "° en_pantalla=" + tmpPed.IsOnScreen + " fuerza=" + N(tmpF) + " desvío_pedido=" + N(empG) + "°");
+                return;
+        }
+    }
+    // fix64: etapa del asalto de ViDelitosM (0 nada, 1 apuntando, 2 rendida con el aviso «Asaltar», 3 entregando; -1 sin módulo). Solo lectura por reflexión, solo en «estado».
+    static FieldInfo delInstFi, robStageFi;
+    static int RobStage()
+    {
+        try
+        {
+            if (delInstFi == null) delInstFi = typeof(ViDelitosM).GetField("Inst", ViRefl.All);
+            object m = delInstFi == null ? null : delInstFi.GetValue(null);
+            if (m == null) return -1;
+            if (robStageFi == null) robStageFi = typeof(ViDelitosM).GetField("robStage", ViRefl.All);
+            return robStageFi == null ? -1 : (int)robStageFi.GetValue(m);
+        }
+        catch { return -1; }
+    }
+
     // ---------------------------------------------------------------- nopolicia 1|0
     // La policía ignora al jugador (SET_POLICE_IGNORE_PLAYER) y no despacha (SET_DISPATCH_COPS_FOR_PLAYER) mientras esté activo; se
     // reaplica cada 500 ms y se desactiva solo al borrar ViPruebas.on. No hay getter nativo: se informa lo aplicado, no una lectura.
@@ -6829,6 +6996,9 @@ public class ViPruebasM : ViModule
         Type bridge = ViMods.FindType("ViExtras", "ViExtras.HudBridge");
         Type sw = ViMods.FindType(null, "ViSwitch.SwitchState");
         sb.Append(" | guia=").Append(ViGuiaM.Estado());   // fix60
+        int rs = RobStage(); if (rs == 2) asaltoVisto = true;   // fix64 (vitrina2): reintentos del asalto y captura dentro de la ventana del aviso
+        sb.Append(" | asalto_etapa=").Append(rs).Append(" asalto_visto=").Append(asaltoVisto ? "si" : "no").Append(" hud_libre=").Append(ViHudArte.Libre())
+          .Append(" perfil_aviso=").Append(ViHudArte.BannerActivo).Append(" telbloqueo=").Append(telBlq).Append(" colgadas=").Append(telBlqN);
         sb.Append(" | menús: pausa_nativa=").Append(Function.Call<bool>(Hash.IS_PAUSE_MENU_ACTIVE))
           .Append(" juego_pausado=").Append(Game.IsPaused)
           .Append(" pausa_VI(_pmState)=").Append(Fld(hud, "_pmState"))
@@ -13150,13 +13320,69 @@ public static class ViHudArte
     public static bool Spr(string rel, float cx, float cy, float w, float h, Color c)
     {
         GTA.UI.CustomSprite s = S(rel); if (s == null) return false;
+        CentroPx(ref cx, ref w); CentroPx(ref cy, ref h);   // fix63: tamaño en píxeles enteros y borde en píxel entero
         s.Position = new PointF(cx, cy); s.Size = new SizeF(w, h); s.Color = c; s.ScaledDraw();
         return true;
     }
     public static void Rect(float x, float y, float w, float h, Color c)
-    {   // DRAW_RECT: centro y tamaño normalizados
+    {   // DRAW_RECT: centro y tamaño normalizados. fix63: bordes en píxeles enteros de la resolución real; nada más fino que 1 px
+        if (w <= 0f || h <= 0f) return;
+        CajaPx(ref x, ref w); CajaPx(ref y, ref h);
         float sw = GTA.UI.Screen.ScaledWidth;
         Function.Call(Hash.DRAW_RECT, (x + w * 0.5f) / sw, (y + h * 0.5f) / 720f, w / sw, h / 720f, (int)c.R, (int)c.G, (int)c.B, (int)c.A, false);
+    }
+
+    // ---- fix63 (pedido del usuario: «la UI debe estar pulida, nada pixeleado»): todo lo propio se alinea a píxeles enteros de la resolución REAL de dibujo
+    // (GTA.UI.Screen.Resolution = «actual/physical screen resolution the game is being rendered at», docs de SHVDN 3.7 nightly; en el equipo del usuario
+    // 2048x1280 según settings.xml, que el compositor escala a 3072x1920 en las capturas). Una unidad escalada (alto 720) = Resolution.Height / 720 px.
+    // Un borde en medio píxel se ve borroso o cambia de grosor según la posición (líneas de 1,1-1,2 u = 1,96-2,13 px que daban 1, 2 o 3 px).
+    // La resolución se relee cada 60 cuadros (un nativo; cambia solo si el jugador cambia la resolución).
+    static float pxK = 1280f / 720f; static int pxCuadro = int.MinValue;
+    public static float PxPorU
+    {
+        get
+        {
+            int f = Game.FrameCount;
+            if (f - pxCuadro >= 60 || f < pxCuadro) { pxCuadro = f; int hh = GTA.UI.Screen.Resolution.Height; if (hh >= 360 && hh <= 8640) pxK = hh / 720f; }
+            return pxK;
+        }
+    }
+    /// <summary>fix63: valor en unidades escaladas redondeado al píxel real más cercano.</summary>
+    public static float Px(float v) { float k = PxPorU; return (float)Math.Floor(v * k + 0.5f) / k; }
+    /// <summary>fix63: tramo [a, a+n] a píxeles enteros. Si mide menos de 4 px se redondea el tamaño (grosor parejo, mínimo 1 px); si no, cada borde
+    /// (dos tramos contiguos siguen tocándose sin hueco ni solape).</summary>
+    public static void CajaPx(ref float a, ref float n)
+    {
+        float k = PxPorU, p0 = (float)Math.Floor(a * k + 0.5f), np = n * k, p1;
+        if (np < 4f) p1 = p0 + Math.Max(1f, (float)Math.Floor(np + 0.5f)); else p1 = (float)Math.Floor((a + n) * k + 0.5f);
+        a = p0 / k; n = (p1 - p0) / k;
+    }
+    /// <summary>fix63: sprite centrado en c de tamaño n: tamaño redondeado a píxeles (mínimo 1) y borde izquierdo/superior en píxel entero.
+    /// Dos sprites concéntricos de tamaño con la misma paridad quedan con el mismo centro exacto.</summary>
+    static void CentroPx(ref float c, ref float n)
+    {
+        float k = PxPorU, np = Math.Max(1f, (float)Math.Floor(n * k + 0.5f)), p0 = (float)Math.Floor(c * k - np * 0.5f + 0.5f);
+        c = (p0 + np * 0.5f) / k; n = np / k;
+    }
+    /// <summary>fix63: recuadro nativo (ContainerElement) y sus hijos a píxeles enteros: posición y tamaño del padre, y la posición/tamaño relativos de cada hijo.</summary>
+    public static void Ajustar(GTA.UI.ContainerElement c)
+    {
+        if (c == null) return;
+        float x = c.Position.X, y = c.Position.Y, w = c.Size.Width, h = c.Size.Height;
+        CajaPx(ref x, ref w); CajaPx(ref y, ref h);
+        c.Position = new PointF(x, y); c.Size = new SizeF(w, h);
+        foreach (GTA.UI.IElement e in c.Items)
+        {
+            GTA.UI.ContainerElement k = e as GTA.UI.ContainerElement;
+            if (k != null)
+            {
+                float kx = k.Position.X, ky = k.Position.Y, kw = k.Size.Width, kh = k.Size.Height;
+                if (kw > 0f) CajaPx(ref kx, ref kw); else kx = Px(kx);
+                if (kh > 0f) CajaPx(ref ky, ref kh); else ky = Px(ky);
+                k.Position = new PointF(kx, ky); k.Size = new SizeF(kw, kh);
+            }
+            else e.Position = new PointF(Px(e.Position.X), Px(e.Position.Y));
+        }
     }
 
     // ---- texto con alto de mayúscula fijo (G:19711 ScaleForCapHeight: escala = (cap/alto/0,72) / GET_RENDERED_CHARACTER_HEIGHT(1, fuente))
@@ -13182,7 +13408,7 @@ public static class ViHudArte
     {
         if (txt == null) txt = new GTA.UI.TextElement("", PointF.Empty, 0.5f, Color.White, GTA.UI.Font.ChaletComprimeCologne, GTA.UI.Alignment.Left, false, true);
         txt.Caption = t; txt.Font = fu; txt.Scale = Escala(cap720, fu); txt.Color = c; txt.Alignment = al; txt.Outline = contorno; txt.Shadow = false;
-        txt.Position = new PointF(x, cy - 0.6f * cap720 - cap720 / 0.72f * 0.16f);
+        txt.Position = new PointF(Px(x), Px(cy - 0.6f * cap720 - cap720 / 0.72f * 0.16f));   // fix63: origen en píxel entero
         txt.ScaledDraw();
     }
 
@@ -13207,7 +13433,7 @@ public static class ViHudArte
         if (Function.Call<bool>(Hash.IS_HELP_MESSAGE_BEING_DISPLAYED)) y += 84f;
         float H = 2f * padY + cajaL * lin;
         Rect(x, y, cajaW, H, Color.FromArgb(187, 0, 0, 0));   // caja completa (sin borde de un lado)
-        cajaTxt.Position = new PointF(x + padX, y + padY - cap / 0.72f * 0.16f);
+        cajaTxt.Position = new PointF(Px(x + padX), Px(y + padY - cap / 0.72f * 0.16f));
         cajaTxt.ScaledDraw();
     }
 
@@ -13338,10 +13564,28 @@ public static class ViHudArte
         }
         if (!filaLog) { filaLog = true; ViMods.Log("hud: fila de avisos " + (int)W + "x" + (int)h + " en " + (int)x0 + "," + (int)(cy - h * 0.5f) + " (unidades de " + (int)sw + "x720; " + n + " píldora(s))"); }
     }
-    /// <summary>fix57: rectángulo con extremos redondos, todo con DRAW_RECT (nativo: queda bajo los glifos PNG y bajo el texto nativo de la tecla, sin texturas nuevas).
-    /// Cada extremo son 8 franjas verticales sin solaparse (el alfa queda parejo).</summary>
+    /// <summary>fix63 (28b-expediente-pildora-guia: los extremos de 8 franjas DRAW_RECT se veían escalonados): cada extremo redondo son 3 sprites con
+    /// antialiasing (Hud\UI\pildora_{l,r}_{seg,sup,inf}.png, SVG de arte/hud.py, radio 250 texels = 5x el radio en pantalla a 1920 de alto) y el resto
+    /// son 3 DRAW_RECT. Los CustomSprite se dibujan después de todo lo nativo: por eso los sprites NO cubren el hueco central de cada extremo
+    /// (x de 0,4r a r, alto ±0,8r), donde van el glifo y la tecla nativa de teclado; ese hueco lo pinta un DRAW_RECT, que queda bajo el texto.
+    /// Todo en píxeles enteros de la resolución real: piezas y rectángulos comparten bordes exactos (sin costura ni solape de alfa).
+    /// Mientras las 6 texturas cargan (una por cuadro, sin tirones) se usa el dibujo anterior de franjas.</summary>
+    static readonly string[] pilP = { "UI/pildora_l_seg.png", "UI/pildora_l_sup.png", "UI/pildora_l_inf.png", "UI/pildora_r_seg.png", "UI/pildora_r_sup.png", "UI/pildora_r_inf.png" };
     public static void Pildora(float x, float cy, float w, float h, Color c)
     {
+        bool listo = true; for (int i = 0; i < 6; i++) if (S(pilP[i]) == null) listo = false;
+        if (listo)
+        {
+            float k = PxPorU, L = (float)Math.Floor(x * k + 0.5f), T = (float)Math.Floor((cy - h * 0.5f) * k + 0.5f);
+            float rp = Math.Max(5f, (float)Math.Floor(h * k * 0.5f + 0.5f)), Hp = 2f * rp, Wp = Math.Max(Hp, (float)Math.Floor(w * k + 0.5f)), Rr = L + Wp;
+            float s = (float)Math.Floor(rp * 0.4f + 0.5f), b = Math.Max(1f, (float)Math.Floor(rp * 0.2f + 0.5f)), q = 1f / k;
+            Rect((L + s) * q, (T + b) * q, (Wp - 2f * s) * q, (Hp - 2f * b) * q, c);           // banda central (incluye el hueco de cada extremo)
+            Rect((L + rp) * q, T * q, (Wp - 2f * rp) * q, b * q, c);                            // banda superior entre los extremos
+            Rect((L + rp) * q, (T + Hp - b) * q, (Wp - 2f * rp) * q, b * q, c);                 // banda inferior
+            PilS(0, L, T, s, Hp, q, c); PilS(1, L + s, T, rp - s, b, q, c); PilS(2, L + s, T + Hp - b, rp - s, b, q, c);
+            PilS(3, Rr - s, T, s, Hp, q, c); PilS(4, Rr - rp, T, rp - s, b, q, c); PilS(5, Rr - rp, T + Hp - b, rp - s, b, q, c);
+            return;
+        }
         float r = h * 0.5f; const int N = 8; float sw0 = r / N;
         Rect(x + r, cy - r, Math.Max(0f, w - 2f * r), h, c);
         for (int k = 0; k < N; k++)
@@ -13350,6 +13594,11 @@ public static class ViHudArte
             Rect(x + k * sw0, cy - hh * 0.5f, sw0, hh, c);                     // izquierda
             Rect(x + w - (k + 1) * sw0, cy - hh * 0.5f, sw0, hh, c);           // derecha
         }
+    }
+    static void PilS(int i, float xp, float yp, float wp, float hp, float q, Color c)
+    {   // pieza i en píxeles (ya enteros): centro y tamaño exactos, sin volver a redondear
+        GTA.UI.CustomSprite s = S(pilP[i]); if (s == null) return;
+        s.Position = new PointF((xp + wp * 0.5f) * q, (yp + hp * 0.5f) * q); s.Size = new SizeF(wp * q, hp * q); s.Color = c; s.ScaledDraw();
     }
     static bool filaLog, subOn; static int subCuadro = -1;
 
@@ -22493,9 +22742,12 @@ public class ViDelitosM : ViModule
     static void Marca(Vector3 at, float px, Color c)   // cuadro de color con contorno oscuro completo (G: PmIcon disc 16/11 y B:184)
     {
         if (!Function.Call<bool>(Hash.GET_SCREEN_COORD_FROM_WORLD_COORD, at.X, at.Y, at.Z, scrX, scrY)) return;
-        float x = scrX.GetResult<float>(), y = scrY.GetResult<float>(), o = px + 4f;
-        Function.Call(Hash.DRAW_RECT, x, y, o / zsw, o / 720f, 0, 0, 0, 170, false);
-        Function.Call(Hash.DRAW_RECT, x, y, px / zsw, px / 720f, (int)c.R, (int)c.G, (int)c.B, (int)c.A, false);
+        float x = scrX.GetResult<float>(), y = scrY.GetResult<float>();
+        // fix63: centro en píxel entero y lados pares en píxeles: el cuadro y su contorno (2 u por lado, mínimo 1 px) quedan nítidos y parejos
+        float k = ViHudArte.PxPorU, ip = 2f * Math.Max(1f, (float)Math.Floor(px * k * 0.5f + 0.5f)), op = ip + 2f * Math.Max(1f, (float)Math.Floor(2f * k + 0.5f));
+        float kx = zsw * k, ky = 720f * k; x = (float)Math.Floor(x * kx + 0.5f) / kx; y = (float)Math.Floor(y * ky + 0.5f) / ky;
+        Function.Call(Hash.DRAW_RECT, x, y, op / kx, op / ky, 0, 0, 0, 170, false);
+        Function.Call(Hash.DRAW_RECT, x, y, ip / kx, ip / ky, (int)c.R, (int)c.G, (int)c.B, (int)c.A, false);
     }
     static readonly Color Rosa = Color.FromArgb(255, 255, 156, 180), Amarillo = Color.FromArgb(240, 250, 210, 70), Fondo = Color.FromArgb(215, 18, 18, 22),
         Pista = Color.FromArgb(220, 62, 62, 74), Gris = Color.FromArgb(255, 205, 205, 212);
@@ -22527,7 +22779,7 @@ public class ViDelitosM : ViModule
         if (expAbierto) { if (expBox != null) { expBox.ScaledDraw(); ViHudArte.LimiteDerecho(expX); if (expEmbN >= 0) ViHudArte.Emblema(expEmbX, expEmbY, 24.75f, expEmbN, 255); } }   // fix57: el emblema (sprite) va encima del recuadro nativo
         else if (panel != null && !telPantalla)   // fix51: el teléfono en pantalla tapaba el panel (sesión 17, «¿Ayudar a Amanda?»)
         {
-            if (panelBar != null) panelBar.Size = new SizeF(Math.Max(0f, panelBarW * ProgFrac()), panelBar.Size.Height);
+            if (panelBar != null) panelBar.Size = new SizeF(ViHudArte.Px(Math.Max(0f, panelBarW * ProgFrac())), panelBar.Size.Height);   // fix63: avance en píxeles enteros
             panel.ScaledDraw();
         }
     }
@@ -22601,6 +22853,7 @@ public class ViDelitosM : ViModule
         float h = y + 4f;
         float x0 = zsw - Math.Max(zmx, 36f) - W, y0 = 720f - zmy - ViDelCfg.PanelAbajo - h;
         c.Position = new PointF(x0, y0); c.Size = new SizeF(W, h);
+        ViHudArte.Ajustar(c);   // fix63
         panel = c;
         if (panelLog.Add((int)h * 10000 + (int)y0))
             Log("panel del golpe " + (int)W + "x" + (int)h + " en " + (int)x0 + "," + (int)y0 + " a " + (int)(x0 + W) + "," + (int)(y0 + h) + " (unidades de " + (int)zsw + "x720, zona segura "
@@ -22928,6 +23181,7 @@ public class ViDelitosM : ViModule
             c.Items.Add(new GTA.UI.TextElement(r[i][1], new PointF(W - padX, y), sv, Color.White, f, GTA.UI.Alignment.Right, false, false));
             y += rowH;
         }
+        ViHudArte.Ajustar(c);   // fix63: recuadro, línea y barra en píxeles enteros
         bool primero = expBox == null;
         expBox = c;
         if (primero) Log("expediente " + (int)W + "x" + (int)H + " en " + (int)x0 + "," + (int)y0 + " a " + (int)(x0 + W) + "," + (int)(y0 + H) + " (unidades de " + (int)zsw + "x720; la policía sabe: " + sabe + ")");
@@ -23064,7 +23318,7 @@ public static class ViRelJug
 // al 85 %, título con línea #ff5a7a, 14 temas a la izquierda (el elegido con fondo claro y borde completo), contenido a la derecha y pie con los botones.
 // Se abre desde el expediente (Y / INPUT_FRONTEND_Y, ViDelitosM A_GUIA). NO desde el menú de pausa nativo: con la pausa nativa abierta los scripts de SHVDN no
 // reciben Tick (sesión 27, 12:24 y 12:32: el latido de ViPruebasM se detuvo 6,7 s con «pad tap start» y volvió al cerrar), así que no se puede dibujar ni leer nada ahí.
-// Abierta: SET_GAME_PAUSED(true) (como la pausa de GTA6Hud, G:39486, con la que el latido SÍ seguía: sesiones 11-12), DISABLE_ALL_CONTROL_ACTIONS(0) por cuadro y
+// Abierta (fix61: Game.TimeScale 0,2 en vez de SET_GAME_PAUSED; fix64: el texto de la guía ya no dice «pausa»): antes SET_GAME_PAUSED(true) (como la pausa de GTA6Hud, G:39486, con la que el latido SÍ seguía: sesiones 11-12), DISABLE_ALL_CONTROL_ACTIONS(0) por cuadro y
 // lectura con IS_DISABLED_CONTROL_JUST_PRESSED de los controles del frontend; los demás módulos de ViMods no corren (ViMods.OnTick) para que nada se dibuje encima.
 // Cerrada: IntervalMs 1000 y solo el aviso de primera vez (hasta mostrarlo). Botones: con mando el PNG Xbox; con teclado (IS_USING_KEYBOARD_AND_MOUSE(2)) la tecla
 // real de GET_CONTROL_INSTRUCTIONAL_BUTTONS_STRING(0, control, true) («t_E» texto, «b_N» ícono; formato que ya leía ViExtras, decomp/ViExtras.cs:1055-1100), en una caja propia.
@@ -23087,7 +23341,7 @@ public class ViGuiaM : ViModule
     static readonly Tema[] Temas =
     {
         new Tema { Nombre = "Cómo abrir y usar esta guía", B = new[] {
-            P("Esta guía explica lo que agregan los mods de Living Los Santos. Mientras la lees, el juego queda en pausa."),
+            P("Esta guía explica lo que agregan los mods de Living Los Santos. Mientras la lees, el juego va en cámara lenta."),
             T(C2a, false,
               F("{c:174} Mantén 0,8 s", "Abre tu expediente (a pie y sin apuntar)."),
               F("{c:204} En el expediente", "Abre esta guía."),
@@ -23388,7 +23642,7 @@ public class ViGuiaM : ViModule
         ViHudArte.Texto(t, x + w * 0.5f, cy, KCap, Color.White, GTA.UI.Alignment.Center, false, FBody);
     }
 
-    // ---------------------------------------------------------------- armado de páginas (una vez por tema y dispositivo; el juego está en pausa)
+    // ---------------------------------------------------------------- armado de páginas (una vez por tema y dispositivo; con la guía abierta el juego va en cámara lenta, fix61)
     float cw0, ph0;   // ancho del contenido y alto útil de página
     List<Pag> Armar(int ti, bool kb)
     {
